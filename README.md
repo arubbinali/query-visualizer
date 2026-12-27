@@ -1,78 +1,90 @@
 # Query Visualizer
 
-A dark-themed desktop app for running MySQL queries and browsing tables, built with Python and CustomTkinter.
+A desktop app for Windows that runs SQL on a MySQL server and shows exactly which rows it changes, the old values beside the new ones.
 
-![Query Visualizer showing a query result](docs/screenshot.jpg)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/changes-light.webp">
+  <img src="docs/changes-dark.webp" alt="An UPDATE in Query Visualizer. Four prices have changed, and each old price stands beside the new one">
+</picture>
 
-## Features
+**[Download it for Windows](https://github.com/arubbinali/query-visualizer/releases/latest/download/Query-Visualizer.exe)**, [try it in your browser](https://doaor.com/demos/query-visualizer/), or [see it on doaor.com](https://doaor.com/works/projects.html#mysql).
 
-- **DML Executor:** run any SQL statement and see the result or the MySQL error.
-- **DQL Executor:** pick a database, list its tables, view a table, and see it refresh after each change.
-- **Table Description:** choose a database and table from dropdowns to see its columns and rows.
-- **Query history:** press <kbd>↑</kbd> to bring back your last query.
-- **Scales to your screen**, with the Montserrat font bundled.
+This is the version of December 2026, built again from the beginning. The first version is still here, in [`september-2024`](september-2024).
 
-## Quick start
+## What it does
 
-You need Windows, Python 3.10+ and [MySQL Server](https://dev.mysql.com/downloads/mysql/).
+- **Every change, row by row.** After `INSERT`, `UPDATE` or `DELETE` you see which rows changed, and can slide between before and after. When that cannot be known for certain, it says so and shows how many rows were affected.
+- **It asks first** before `UPDATE` or `DELETE` without `WHERE`, and before `DROP` or `TRUNCATE`, and says what will be affected.
+- **Large results.** 100,000 rows stay smooth. Sort, search and copy them, or save them as CSV.
+- **The structure of a table.** Its columns, types and keys, with lines to the tables it belongs to.
+- **Errors in plain words**, with the original message from MySQL and the place in the query.
+- **Sample data**, to try everything without a server.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/structure-light.webp">
+  <img src="docs/structure-dark.webp" alt="The structure of a table called orders, with lines to the tables products and customers">
+</picture>
+
+## Start it
+
+Download [`Query-Visualizer.exe`](https://github.com/arubbinali/query-visualizer/releases/latest/download/Query-Visualizer.exe) and open it. Nothing has to be installed. It needs Windows 11, or Windows 10 with Microsoft's [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+
+The file is not signed, so Windows may ask before it opens it for the first time: **More info**, then **Run anyway**.
+
+To start it from the source you need Windows and Python 3.12 or newer:
 
 ```powershell
 git clone https://github.com/arubbinali/query-visualizer.git
 cd query-visualizer
 python -m pip install -r requirements.txt
+python query-visualizer/app.py
 ```
 
-**1. Start the demo database** and leave it running:
+Choose the sample data, or connect to your own MySQL server. The password is only used to connect, it is never stored or logged. On your own server queries run for real, `DELETE` and `DROP` too.
 
-```powershell
-python demo/start_demo_server.py
-```
+## Keys
 
-**2. Open the app** in a second terminal:
-
-```powershell
-python main.py
-```
-
-Click **Dev tools**, then **DML Executor**, and try:
-
-```sql
-SELECT * FROM school.students;
-```
-
-The demo server keeps its own data folder and runs on port 3307, so your own databases aren't touched. It has no password because it only accepts connections from your computer. Add `--reset` to restore the sample data.
-
-## Use your own MySQL server
-
-Set these before starting the app. It signs in as `root`, and no password is ever stored in the code.
-
-```powershell
-$env:MYSQL_HOST = "127.0.0.1"
-$env:MYSQL_PORT = "3306"
-$env:MYSQL_PASSWORD = "your password"
-python main.py
-```
-
-Queries run for real, including `DELETE` and `DROP`, so practise on the demo server first.
+| Key | What it does |
+| --- | --- |
+| <kbd>Enter</kbd> | Runs the query |
+| <kbd>Shift</kbd> <kbd>Enter</kbd> | Starts a new line |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Brings back the query before, or clears it |
+| <kbd>Esc</kbd> | Stops, or goes back one step |
+| <kbd>Tab</kbd> | Takes the suggestion |
+| <kbd>Ctrl</kbd> <kbd>F</kbd>, <kbd>Ctrl</kbd> <kbd>S</kbd> | Searches the rows, saves them as CSV |
+| <kbd>Ctrl</kbd> <kbd>K</kbd> | Jumps to a table, a database or an earlier query |
 
 ## Project structure
 
 ```text
 query-visualizer/
-├── main.py                     Window, navigation and page switching
-├── DMLExecutor.py              Runs any SQL statement
-├── DQLExecutor.py              Database and table viewer with data changes
-├── MySQL/TableDescription.py   Schema viewer
-├── passwords.py                Reads connection settings from the environment
-├── demo/                       Demo server script and sample data
-└── fonts/                      Montserrat (SIL Open Font License)
+├── query-visualizer/        The app
+│   ├── app.py               Start here
+│   ├── query_visualizer/    Everything about SQL and MySQL, in Python
+│   ├── ui/                  The page, in JavaScript and CSS
+│   └── tests/
+├── shared/                  The window, the look and the dust
+└── september-2024/          The first version
 ```
 
-## Known limitations
+`shared` is the same in [MathLab GUI](https://github.com/arubbinali/mathlab-gui) and the [Islamic Inheritance Calculator](https://github.com/arubbinali/islamic-inheritance-calculator).
 
-- In the DQL Executor, `SELECT` queries fail and `INSERT`, `UPDATE` and `DELETE` run twice. Use the DML Executor for these.
-- Windows only, because the bundled font is loaded through a Windows API.
+## Tests
+
+```powershell
+python -m pip install pytest
+python -m pytest query-visualizer shared
+```
+
+The tests against a real MySQL server run on GitHub for every change. [How to run them on your own](query-visualizer/README.md#tests).
+
+## Make the .exe
+
+```powershell
+python -m pip install pyinstaller
+python shared/build.py query-visualizer
+```
 
 ## Credits
 
-Built by [Arub bin Ali](https://github.com/arubbinali) and Ahmad in September 2024.
+The first version was built by [Arub bin Ali](https://github.com/arubbinali) and Ahmad in September 2024. The letters are [Montserrat](https://github.com/JulietaUla/Montserrat), under the SIL Open Font License.
