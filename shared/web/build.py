@@ -3,10 +3,17 @@
 They are the same pages and the same Python as in the apps for Windows. Pyodide, which runs the
 Python in the browser, comes from its own address and is not part of the folder.
 
-    <folder>/shared            what all apps use
-    <folder>/<app>/index.html  each app, with its Python in python.zip
-    <folder>/<app>/python/     the same Python once more, for reading it on the docs page
+    <folder>/<app>/index.html      the page of each app
+    <folder>/files/<mark>/shared   what all of them use
+    <folder>/files/<mark>/<app>    what only this one uses, with its Python in python.zip, and once more
+                                   in python/ for reading it on the docs page
+
+Browsers keep these files for hours. The mark is made of what stands in them, so it changes with
+every change, and nobody ever gets old and new files together.
 """
+import hashlib
+import io
+import posixpath
 import re
 import shutil
 import sys
@@ -29,84 +36,83 @@ POLICY = "; ".join((
 SHELL = ("__init__.py", "app.py", "store.py")
 
 
-def put(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, "utf-8", newline="\n")
+def plain(path):
+    """What stands in a file. Text always ends its lines in the same way."""
+    data = path.read_bytes()
+    return data.replace(b"\r\n", b"\n") if path.suffix in (".js", ".css", ".py", ".txt") else data
 
 
-def python_of(app, out):
-    """The Python side, always packed in the same way, so that the file only changes with the code."""
+def python_of(app):
+    """The Python of an app, by name."""
     here = CODE / app
-    files = {"app.py": here / "app.py", **{f"shell/{name}": SHARED / "shell" / name for name in SHELL}}
-    for folder in sorted(one for one in here.iterdir() if (one / "__init__.py").exists() and one.name != "tests"):
-        files.update({f"{folder.name}/{one.name}": one for one in sorted(folder.glob("*.py"))})
+    folders = sorted(one for one in here.iterdir() if (one / "__init__.py").exists() and one.name != "tests")
+    return {"app.py": plain(here / "app.py"), **{f"{folder.name}/{one.name}": plain(one) for folder in folders for one in sorted(folder.glob("*.py"))}}
+
+
+def packed(files):
+    """Always packed in the same way, so that the file only changes with the code."""
+    out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as pack:
-        for name, path in files.items():
-            pack.writestr(zipfile.ZipInfo(name, (2026, 12, 27, 0, 0, 0)), path.read_text("utf-8").replace("\r\n", "\n").encode(), zipfile.ZIP_DEFLATED)
+        for name, data in files.items():
+            pack.writestr(zipfile.ZipInfo(name, (2026, 12, 27, 0, 0, 0)), data, zipfile.ZIP_DEFLATED)
+    return out.getvalue()
 
 
-def text_of(app, out):
-    here = CODE / app
-    for one in [here / "app.py", *sorted(one for folder in here.iterdir() if (folder / "__init__.py").exists() for one in folder.glob("*.py"))]:
-        if one.name != "__init__.py":
-            put(out / one.relative_to(here), one.read_text("utf-8"))
+def collect():
+    """Every file but the pages, by its place."""
+    files = {f"shared/{one.relative_to(SHARED / 'ui').as_posix()}": plain(one) for one in sorted((SHARED / "ui").rglob("*")) if one.is_file()}
+    files.update({f"shared/js/{name}": plain(HERE / name) for name in ("python.worker.js", "ground.js")})
+    for app in APPS:
+        ui, python = CODE / app / "ui", python_of(app)
+        for one in sorted(ui.rglob("*")):
+            if one.is_file() and one.name != "index.html":
+                data = plain(one)
+                if one.suffix in (".js", ".css"):
+                    data = data.replace(b'"./shared/', b'"../shared/').replace(b'"shared/', b'"../shared/')
+                files[f"{app}/{one.relative_to(ui).as_posix()}"] = data
+        files[f"{app}/icon.png"] = plain(CODE / app / "icon.png")
+        files[f"{app}/python.zip"] = packed({**python, **{f"shell/{name}": plain(SHARED / "shell" / name) for name in SHELL}})
+        files.update({f"{app}/python/{name}": data for name, data in python.items() if not name.endswith("__init__.py")})
+    return files
 
 
-def page_of(app, out):
+def modules(name, files, found):
+    """Every module that this one imports, however far away."""
+    for said in re.findall(r'''^(?:import|export)[^;]*?from\s+"(\.[^"]+)"|^import\s+"(\.[^"]+)"''', files[name].decode(), re.M):
+        other = posixpath.normpath(posixpath.join(posixpath.dirname(name), said[0] or said[1]))
+        if other not in found:
+            found.add(other)
+            modules(other, files, found)
+    return found
+
+
+def page_of(app, files, there):
     about, packages, back = APPS[app]
     text = (CODE / app / "ui" / "index.html").read_text("utf-8")
-    name = re.search("<title>(.*?)</title>", text)[1]
-    first = [f"{app}/{one.name}" for one in sorted((CODE / app / "ui").glob("*.js")) if one.name != "forms.js"]
-    first += [f"shared/js/{one}" for one in sorted(modules(out / app / "app.js", out))]
-    loads = "\n".join(f'<link rel="modulepreload" href="{"../" + one if one.startswith("shared") else one.split("/", 1)[1]}">' for one in first)
+    text = re.sub(r'(href|src)="(?!data:)(shared/)?', lambda one: f'{one[1]}="{there}/{one[2] or app + "/"}', text)
+    text = text.replace('href="data:,"', f'href="{there}/{app}/icon.png"')
+    loads = "\n".join(f'<link rel="modulepreload" href="{there}/{one}">' for one in [f"{app}/app.js", *sorted(modules(f"{app}/app.js", files, set()))])
     text = text.replace('<html lang="en">', f'<html lang="en" data-home="{app}" data-packages="{" ".join(packages)}" data-back="/works/projects.html#{back}">')
     text, found = re.subn('(http-equiv="Content-Security-Policy" content=")[^"]*', lambda one: one[1] + POLICY, text)
     if found != 1:
         raise SystemExit(f"{app}: its page has no policy that could be replaced")
     text = text.replace("<title>", f'<meta name="viewport" content="width=960">\n<meta name="robots" content="noindex">\n<meta name="description" content="{about}">\n<title>', 1)
-    text = text.replace("</title>", " | doaor</title>", 1).replace('href="data:,"', 'href="icon.png"')
-    text = text.replace('"shared/', '"../shared/').replace("</head>", f"{loads}\n</head>")
-    put(out / app / "index.html", text)
-    return name
-
-
-def modules(first, out, found=None):
-    """Every shared module that the page imports, however far away."""
-    found = set() if found is None else found
-    for said in re.findall(r'''^(?:import|export)[^;]*?from\s+"(\.[^"]+)"|^import\s+"(\.[^"]+)"''', first.read_text("utf-8"), re.M):
-        path = (first.parent / (said[0] or said[1])).resolve()
-        name = path.relative_to(out.resolve()).as_posix()
-        if name in found:
-            continue
-        found.add(name)
-        modules(path, out, found)
-    return {one.removeprefix("shared/js/") for one in found if one.startswith("shared/js/")} if first.name == "app.js" else found
+    return text.replace("</title>", " | doaor</title>", 1).replace("</head>", f"{loads}\n</head>")
 
 
 def build(out):
-    out = Path(out).resolve()
-    for name in ("shared", *APPS):
+    out, files = Path(out).resolve(), collect()
+    mark = hashlib.sha256(b"".join(name.encode() + data for name, data in sorted(files.items()))).hexdigest()[:8]
+    for name in ("files", *APPS):
         shutil.rmtree(out / name, ignore_errors=True)
-    shutil.copytree(SHARED / "ui", out / "shared", ignore=shutil.ignore_patterns("__pycache__"))
-    for name in ("python.worker.js", "ground.js"):
-        shutil.copy2(HERE / name, out / "shared" / "js" / name)
-    for app in APPS:
-        ui = CODE / app / "ui"
-        for one in ui.rglob("*"):
-            if one.is_dir() or one.name == "index.html":
-                continue
-            to = out / app / one.relative_to(ui)
-            if one.suffix in (".js", ".css"):
-                put(to, one.read_text("utf-8").replace('"./shared/', '"../shared/').replace('"shared/', '"../shared/'))
-            else:
-                to.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(one, to)
-        shutil.copy2(CODE / app / "icon.png", out / app / "icon.png")
-        python_of(app, out / app / "python.zip")
-        text_of(app, out / app / "python")
-    for app in APPS:
-        print(page_of(app, out), f"{sum(one.stat().st_size for one in (out / app).rglob('*') if one.is_file()) / 1e3:.0f} kB")
-    print("shared", f"{sum(one.stat().st_size for one in (out / 'shared').rglob('*') if one.is_file()) / 1e3:.0f} kB")
+    pages = {f"{app}/index.html": page_of(app, files, f"../files/{mark}").encode() for app in APPS}
+    for name, data in {**pages, **{f"files/{mark}/{name}": data for name, data in files.items()}}.items():
+        path = out / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    for part in ("shared", *APPS):
+        print(part, f"{sum(len(data) for name, data in files.items() if name.startswith(part + '/')) / 1e3:.0f} kB")
+    print("files are in", f"files/{mark}")
 
 
 if __name__ == "__main__":
